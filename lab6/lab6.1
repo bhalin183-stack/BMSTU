@@ -1,0 +1,69 @@
+#include <iostream>
+#include <vector>
+#include <string>
+#include <thread>
+#include <chrono>
+#include <random>
+#include <iomanip>
+
+using namespace std;
+
+// Поток 1: умножение элементов двух массивов
+void multiplyTask(const string& name, int n1, const vector<double>& arr1, const vector<double>& arr2) {
+    for (int i = 0; i < n1; ++i) {
+        cout << "\n" << name << ": ";
+        this_thread::sleep_for(chrono::milliseconds(10)); // Задержка 10 мс
+        cout << fixed << setprecision(2) << arr1[i] << " * " << arr2[i] << " = " << (arr1[i] * arr2[i]);
+    }
+}
+
+// Поток 2: сложение элементов двух массивов
+void addTask(const string& name, int n2, const vector<double>& arr1, const vector<double>& arr2) {
+    for (int i = 0; i < n2; ++i) {
+        cout << "\n" << name << ": ";
+        this_thread::sleep_for(chrono::milliseconds(10)); // Задержка 10 мс
+        cout << fixed << setprecision(2) << arr1[i] << " + " << arr2[i] << " = " << (arr1[i] + arr2[i]);
+    }
+}
+
+// Поток 3: генерация n3 случайных чисел
+void randomTask(const string& name, int n3) {
+    mt19937 gen(random_device{}());
+    uniform_real_distribution<double> dist(1.0, 100.0);
+
+    for (int i = 0; i < n3; ++i) {
+        cout << "\n" << name << ": ";
+        this_thread::sleep_for(chrono::milliseconds(10)); // Задержка 10 мс
+        cout << fixed << setprecision(2) << dist(gen);
+    }
+}
+
+int main() {
+    setlocale(LC_ALL, "Russian");
+
+    const int n1 = 20, n2 = 20, n3 = 20;
+    int max_n = max(n1, n2);
+
+    // Предварительное заполнение массивов с помощью ГПСЧ
+    vector<double> arr1(max_n), arr2(max_n);
+    mt19937 gen(42); // Фиксированный seed для проверки одинаковых исходных данных
+    uniform_real_distribution<double> dist(1.0, 50.0);
+
+    for (int i = 0; i < max_n; ++i) {
+        arr1[i] = dist(gen);
+        arr2[i] = dist(gen);
+    }
+
+    // Запуск трёх дочерних потоков
+    thread t1(multiplyTask, "thread1", n1, cref(arr1), cref(arr2));
+    thread t2(addTask, "thread2", n2, cref(arr1), cref(arr2));
+    thread t3(randomTask, "thread3", n3);
+
+    // Ожидание завершения потоков
+    t1.join();
+    t2.join();
+    t3.join();
+
+    cout << "\n\nГлавный поток: работа всех дочерних потоков завершена.\n";
+    return 0;
+}
