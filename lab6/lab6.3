@@ -1,0 +1,133 @@
+#include <iostream>
+#include <vector>
+#include <string>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <queue>
+#include <chrono>
+#include <random>
+#include <iomanip>
+
+using namespace std;
+
+mutex cout_mtx;              // Мьютекс для синхронизации вывода в консоль
+mutex cv_mtx;                // Мьютекс для условной переменной
+condition_variable cv;       // Условная переменная для оповещения main
+queue<string> finished_q;    // Очередь имён завершившихся потоков
+
+// Вариант синхронизации 1: прямое использование mutex (lock / unlock)
+void printSyncMutex(const string& name, const string& text) {
+    cout_mtx.lock();
+    cout << name << ": ";
+    this_thread::sleep_for(chrono::milliseconds(10)); // Задержка внутри критической секции
+    cout << text << "\n";
+    cout_mtx.unlock();
+}
+
+// Вариант синхронизации 2: использование блокировки std::lock_guard
+void printSyncLockGuard(const string& name, const string& text) {
+    lock_guard<mutex> lock(cout_mtx); // Автоматический захват и освобождение при выходе из функции
+    cout << name << ": ";
+    this_thread::sleep_for(chrono::milliseconds(10)); // Другие потоки ждут, разрыва не будет
+    cout << text << "\n";
+}
+
+// Оповещение главного потока о завершении работы
+void notifyFinished(const string& name) {
+    {
+        lock_guard<mutex> lock(cv_mtx);
+        finished_q.push(name);
+    }
+    cv.notify_one(); // Будим главный поток
+}
+
+// Поток 1: умножение
+void multiplyWorker(const string& name, int n1, const vector<double>& arr1, const vector<double>& arr2, bool useLockGuard) {
+    for (int i = 0; i < n1; ++i) {
+        ostringstream oss;
+        oss << fixed << setprecision(2) << arr1[i] << " * " << arr2[i] << " = " << (arr1[i] * arr2[i]);
+
+        if (useLockGuard) printSyncLockGuard(name, oss.str());
+        else printSyncMutex(name, oss.str());
+    }
+    notifyFinished(name);
+}
+
+// Поток 2: сложение
+void addWorker(const string& name, int n2, const vector<double>& arr1, const vector<double>& arr2, bool useLockGuard) {
+    for (int i = 0; i < n2; ++i) {
+        ostringstream oss;
+        oss << fixed << setprecision(2) << arr1[i] << " + " << arr2[i] << " = " << (arr1[i] + arr2[i]);
+
+        if (useLockGuard) printSyncLockGuard(name, oss.str());
+        else printSyncMutex(name, oss.str());
+    }
+    notifyFinished(name);
+}
+
+// Поток 3: ГПСЧ
+void randomWorker(const string& name, int n3, bool useLockGuard) {
+    mt19937 gen(random_device{}());
+    uniform_real_distribution<double> dist(1.0, 100.0);
+
+    for (int i = 0; i < n3; ++i) {
+        ostringstream oss;
+        oss << fixed << setprecision(2) << dist(gen);
+
+        if (useLockGuard) printSyncLockGuard(name, oss.str());
+        else printSyncMutex(name, oss.str());
+    }
+    notifyFinished(name);
+}
+
+int main() {
+    setlocale(LC_ALL, "Russian");
+
+    const int n1 = 10, n2 = 10, n3 = 10; // Можно поставить 20..30 по методичке
+    int max_n = max(n1, n2);
+
+    vector<double> arr1(max_n), arr2(max_n);
+    mt19937 gen(42);
+    uniform_real_distribution<double> dist(1.0, 50.0);
+    for (int i = 0; i < max_n; ++i) {
+        arr1[i] = dist(gen);
+        arr2[i] = dist(gen);
+    }
+
+    // false -> демонстрация чистого mutex (lock/unlock)
+    // true  -> демонстрация блокировки (std::lock_guard)
+    bool useLockGuard = true;
+    cout << "Режим синхронизации вывода: " << (useLockGuard ? "std::lock_guard" : "std::mutex (lock/unlock)") << "\n\n";
+
+    thread t1(multiplyWorker, "thread1", n1, cref(arr1), cref(arr2), useLockGuard);
+    thread t2(addWorker, "thread2", n2, cref(arr1), cref(arr2), useLockGuard);
+    thread t3(randomWorker, "thread3", n3, useLockGuard);
+
+    // Главный поток ждёт оповещения от всех 3 дочерних потоков через condition_variable
+    int completed_count = 0;
+    const int total_threads = 3;
+
+    while (completed_count < total_threads) {
+        unique_lock<mutex> lock(cv_mtx);
+        cv.wait(lock, [] { return !finished_q.empty(); }); // Защита от ложных пробуждений
+
+        while (!finished_q.empty()) {
+            string finished_name = finished_q.front();
+            finished_q.pop();
+            completed_count++;
+
+            lock_guard<mutex> out_lock(cout_mtx);
+            cout << "[Главный поток]: получено оповещение о завершении от " << finished_name
+                 << " (" << completed_count << "/" << total_threads << ")\n";
+        }
+    }
+
+    // Обязательно вызываем join() для корректного освобождения дескрипторов std::thread
+    t1.join();
+    t2.join();
+    t3.join();
+
+    cout << "\n[Главный поток]: все потоки успешно завершены.\n";
+    return 0;
+}
